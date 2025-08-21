@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Esquiva Bloques</title>
+  <style>
+    :root { --bg: #0f172a; --fg: #e2e8f0; --accent: #22d3ee; --danger:#fb7185; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial; background: linear-gradient(180deg,#0b1222,#0f172a); color: var(--fg); display:flex; min-height:100vh; }
+    .wrap { margin:auto; width: min(95vw, 760px); }
+    header { text-align:center; margin-bottom: 12px; }
+    h1 { margin: 10px 0 4px; font-size: clamp(20px, 4vw, 32px); letter-spacing: .5px; }
+    p.sub { margin:0; opacity:.8; font-size: clamp(12px, 2.5vw, 14px); }
+    .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 18px; padding: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+    canvas { width: 100%; height: auto; display:block; border-radius: 14px; background: radial-gradient(1200px 600px at 50% -200px, rgba(34,211,238,.08), transparent 70%), #0b1020; }
+    .hud { position: absolute; inset: 0; pointer-events: none; display:flex; align-items:flex-start; justify-content:space-between; padding: 12px; font-weight:600; }
+    .badge { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); padding: 6px 10px; border-radius: 999px; }
+    .center { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; }
+    .panel { pointer-events:auto; text-align:center; background: rgba(2,6,23,.8); border:1px solid rgba(255,255,255,.12); border-radius: 18px; padding: 18px 16px; width: min(92%, 460px); backdrop-filter: blur(6px); }
+    .title { font-size: clamp(18px, 2.8vw, 22px); margin: 2px 0 10px; }
+    .btns { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+    .btn { cursor:pointer; background: var(--accent); color:#001018; border: none; font-weight: 800; letter-spacing:.2px; padding: 10px 14px; border-radius: 12px; transition: transform .12s ease; }
+    .btn:hover { transform: translateY(-1px); }
+    .btn.secondary { background: transparent; color: var(--fg); border:1px solid rgba(255,255,255,.18); }
+    .controls { text-align:center; opacity:.85; font-size: 13px; margin-top: 10px; }
+    .pill { display:inline-block; padding:3px 8px; border:1px solid rgba(255,255,255,.2); border-radius:999px; margin:0 3px; }
+    footer { text-align:center; margin-top: 10px; opacity:.6; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🎮 Esquiva Bloques</h1>
+      <p class="sub">Mueve al jugador, evita los obstáculos y suma puntos. Funciona en teclado y táctil.</p>
+    </header>
+
+    <div class="card" style="position:relative;">
+      <canvas id="game" aria-label="Juego Esquiva Bloques" role="img"></canvas>
+      <div class="hud" aria-live="polite">
+        <div class="badge" id="score">Puntos: 0</div>
+        <div class="badge" id="level">Nivel: 1</div>
+      </div>
+      <div class="center" id="overlay">
+        <div class="panel">
+          <div class="title" id="panel-title">Listo para jugar</div>
+          <p id="panel-sub">Pulsa <span class="pill">Espacio</span> o toca la pantalla para empezar.</p>
+          <div class="btns">
+            <button class="btn" id="startBtn" type="button">Empezar</button>
+            <button class="btn secondary" id="howBtn" type="button">¿Cómo jugar?</button>
+          </div>
+          <div class="controls" id="how" hidden>
+            <div>
+              <span class="pill">◀︎</span>
+              <span class="pill">▶︎</span> o <span class="pill">A</span><span class="pill">D</span> para moverte.
+            </div>
+            <div>
+              En móvil: arrastra el dedo o toca a la izquierda/derecha.
+            </div>
+            <div>
+              <span class="pill">P</span> Pausa • <span class="pill">R</span> Reinicia
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>Hecho con &lt;canvas&gt; + JavaScript (sin librerías).</footer>
+  </div>
+
+  <script>
+    // ----- Utilidades de Canvas con escala HiDPI -----
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    function resizeCanvas() {
+      const cssWidth = Math.min(window.innerWidth * 0.95, 760);
+      const cssHeight = Math.max(420, Math.min(560, cssWidth * 0.6));
+      const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      canvas.style.width = cssWidth + 'px';
+      canvas.style.height = cssHeight + 'px';
+      canvas.width = Math.round(cssWidth * dpr);
+      canvas.height = Math.round(cssHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // trabajar en unidades CSS
+    }
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    // ----- Estado del juego -----
+    const state = {
+      running: false,
+      paused: false,
+      time: 0,
+      score: 0,
+      level: 1,
+      best: 0,
+      spawnTimer: 0,
+      spawnInterval: 900, // ms, baja con el nivel
+      speed: 140, // px/s base de obstáculos
+      obstacles: [],
+      keys: new Set(),
+      touchX: null,
+    };
+
+    // Jugador
+    const player = {
+      w: 38, h: 18,
+      x: 0, y: 0,
+      speed: 260, // px/s
+      color: '#22d3ee'
+    };
+
+    function reset() {
+      state.time = 0;
+      state.score = 0;
+      state.level = 1;
+      state.spawnTimer = 0;
+      state.spawnInterval = 900;
+      state.speed = 140;
+      state.obstacles = [];
+      const cw = canvas.clientWidth, ch = canvas.clientHeight;
+      player.x = cw/2 - player.w/2;
+      player.y = ch - player.h - 14;
+      updateHUD();
+    }
+
+    function updateHUD() {
+      document.getElementById('score').textContent = `Puntos: ${Math.floor(state.score)}`;
+      document.getElementById('level').textContent = `Nivel: ${state.level}`;
+    }
+
+    // ----- Entrada -----
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') { e.preventDefault(); start(); }
+      if (e.key.toLowerCase() === 'p') togglePause();
+      if (e.key.toLowerCase() === 'r') restart();
+      state.keys.add(e.key.toLowerCase());
+    });
+    window.addEventListener('keyup', (e) => state.keys.delete(e.key.toLowerCase()));
+
+    canvas.addEventListener('pointerdown', (e) => {
+      state.touchX = e.clientX;
+      if (!state.running) start();
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (state.touchX != null) {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        player.x = Math.max(6, Math.min(rect.width - player.w - 6, x - player.w/2));
+      }
+    });
+    window.addEventListener('pointerup', () => state.touchX = null);
+
+    // ----- Lógica -----
+    let last = performance.now();
+
+    function start() {
+      if (state.running && !state.paused) return;
+      hideOverlay();
+      if (!state.running) { reset(); state.running = true; state.paused = false; last = performance.now(); requestAnimationFrame(loop); }
+      else if (state.paused) { state.paused = false; last = performance.now(); requestAnimationFrame(loop); }
+    }
+
+    function togglePause() {
+      if (!state.running) return;
+      state.paused = !state.paused;
+      if (state.paused) showOverlay('Pausa', 'Pulsa espacio o toca para continuar');
+      else { hideOverlay(); last = performance.now(); requestAnimationFrame(loop); }
+    }
+
+    function gameOver() {
+      state.running = false;
+      state.paused = false;
+      state.best = Math.max(state.best, Math.floor(state.score));
+      showOverlay('💥 ¡Game Over!', `Puntos: ${Math.floor(state.score)} • Récord: ${state.best}`);
+    }
+
+    function restart() { reset(); showOverlay('Listo para jugar', 'Pulsa espacio o toca para empezar.'); state.running = false; }
+
+    function spawnObstacle() {
+      const cw = canvas.clientWidth;
+      const w = 20 + Math.random()*40; // 20-60
+      const x = 6 + Math.random() * (cw - w - 12);
+      const vx = (Math.random() - 0.5) * 40; // leve zigzag
+      const color = `hsl(${200 + Math.random()*80} 80% 60%)`;
+      state.obstacles.push({ x, y: -20, w, h: 16 + Math.random()*20, vy: state.speed + Math.random()*60, vx, color });
+    }
+
+    function update(dt) {
+      state.time += dt;
+      state.score += dt * 10; // 10 pts/seg
+
+      // dificultad progresiva
+      const targetLevel = 1 + Math.floor(state.time / 12);
+      if (targetLevel !== state.level) {
+        state.level = targetLevel;
+        state.speed = 140 + (state.level-1) * 24;
+        state.spawnInterval = Math.max(320, 900 - (state.level-1) * 60);
+      }
+
+      // mover jugador
+      const cw = canvas.clientWidth, ch = canvas.clientHeight;
+      if (state.keys.has('arrowleft') || state.keys.has('a')) player.x -= player.speed * dt;
+      if (state.keys.has('arrowright') || state.keys.has('d')) player.x += player.speed * dt;
+      player.x = Math.max(6, Math.min(cw - player.w - 6, player.x));
+
+      // spawns
+      state.spawnTimer += dt*1000;
+      if (state.spawnTimer >= state.spawnInterval) {
+        state.spawnTimer = 0; spawnObstacle();
+      }
+
+      // mover obstáculos
+      for (const o of state.obstacles) {
+        o.y += o.vy * dt;
+        o.x += o.vx * dt;
+        if (o.x < 6 || o.x + o.w > cw - 6) o.vx *= -1; // rebote lateral simple
+      }
+      // limpiar fuera de pantalla
+      state.obstacles = state.obstacles.filter(o => o.y < ch + 40);
+
+      // colisiones AABB
+      for (const o of state.obstacles) {
+        if (rectsOverlap(player, o)) { gameOver(); break; }
+      }
+
+      updateHUD();
+    }
+
+    function rectsOverlap(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function draw() {
+      const cw = canvas.clientWidth, ch = canvas.clientHeight;
+      ctx.clearRect(0, 0, cw, ch);
+
+      // fondo cuadriculado sutil
+      ctx.globalAlpha = 0.12;
+      const grid = 32;
+      ctx.beginPath();
+      for (let x = 0; x < cw; x += grid) { ctx.moveTo(x+.5, 0); ctx.lineTo(x+.5, ch); }
+      for (let y = 0; y < ch; y += grid) { ctx.moveTo(0, y+.5); ctx.lineTo(cw, y+.5); }
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // jugador
+      roundRect(ctx, player.x, player.y, player.w, player.h, 6);
+      ctx.fillStyle = player.color;
+      ctx.fill();
+
+      // obstáculos
+      for (const o of state.obstacles) {
+        roundRect(ctx, o.x, o.y, o.w, o.h, 4);
+        ctx.fillStyle = o.color; ctx.fill();
+        // brillo inferior
+        const g = ctx.createLinearGradient(0, o.y, 0, o.y + o.h);
+        g.addColorStop(0, 'rgba(255,255,255,0.25)');
+        g.addColorStop(1, 'rgba(255,255,255,0.0)');
+        ctx.fillStyle = g;
+        roundRect(ctx, o.x, o.y, o.w, o.h/2, 4); ctx.fill();
+      }
+
+      // suelo
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(0, canvas.clientHeight-6, canvas.clientWidth, 2);
+      ctx.globalAlpha = 1;
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function loop(now) {
+      if (!state.running || state.paused) return;
+      const dt = Math.min(0.032, (now - last) / 1000); // limitar dt a ~30ms
+      last = now;
+      update(dt);
+      draw();
+      if (state.running && !state.paused) requestAnimationFrame(loop);
+    }
+
+    // ----- Overlay -----
+    const overlay = document.getElementById('overlay');
+    const panelTitle = document.getElementById('panel-title');
+    const panelSub = document.getElementById('panel-sub');
+    const startBtn = document.getElementById('startBtn');
+    const howBtn = document.getElementById('howBtn');
+    const how = document.getElementById('how');
+
+    function showOverlay(title, sub) {
+      panelTitle.textContent = title;
+      panelSub.textContent = sub;
+      overlay.style.display = 'grid';
+    }
+    function hideOverlay() { overlay.style.display = 'none'; }
+
+    startBtn.addEventListener('click', start);
+    howBtn.addEventListener('click', () => { how.hidden = !how.hidden; });
+
+    // iniciar en estado listo
+    reset();
+  </script>
+</body>
+</html>
