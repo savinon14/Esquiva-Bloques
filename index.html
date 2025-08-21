@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Esquiva Bloques</title>
+  <title>Esquiva Minas</title>
   <style>
     :root { --bg: #0f172a; --fg: #e2e8f0; --accent: #22d3ee; --danger:#fb7185; }
     * { box-sizing: border-box; }
@@ -31,12 +31,12 @@
 <body>
   <div class="wrap">
     <header>
-      <h1>🎮 Esquiva Bloques</h1>
-      <p class="sub">Mueve al jugador, evita los obstáculos y suma puntos. Funciona en teclado y táctil.</p>
+      <h1>🎮 Esquiva Minas</h1>
+      <p class="sub">Mueve al jugador, evita las minas y suma puntos. Funciona en teclado y táctil.</p>
     </header>
 
     <div class="card" style="position:relative;">
-      <canvas id="game" aria-label="Juego Esquiva Bloques" role="img"></canvas>
+      <canvas id="game" aria-label="Juego Esquiva Minas" role="img"></canvas>
       <div class="hud" aria-live="polite">
         <div class="badge" id="score">Puntos: 0</div>
         <div class="badge" id="level">Nivel: 1</div>
@@ -179,11 +179,11 @@
 
     function spawnObstacle() {
       const cw = canvas.clientWidth;
-      const w = 20 + Math.random()*40; // 20-60
-      const x = 6 + Math.random() * (cw - w - 12);
+      const r = 10 + Math.random()*20; // radio 10-30
+      const x = 6 + Math.random() * (cw - 2*r - 12);
       const vx = (Math.random() - 0.5) * 40; // leve zigzag
       const color = `hsl(${200 + Math.random()*80} 80% 60%)`;
-      state.obstacles.push({ x, y: -20, w, h: 16 + Math.random()*20, vy: state.speed + Math.random()*60, vx, color });
+      state.obstacles.push({ x, y: -2*r, r, vy: state.speed + Math.random()*60, vx, color });
     }
 
     function update(dt) {
@@ -214,21 +214,28 @@
       for (const o of state.obstacles) {
         o.y += o.vy * dt;
         o.x += o.vx * dt;
-        if (o.x < 6 || o.x + o.w > cw - 6) o.vx *= -1; // rebote lateral simple
+        if (o.x < 6 || o.x + 2*o.r > cw - 6) o.vx *= -1; // rebote lateral simple
+        else if (o.x + o.w > cw - 6) { o.x = cw - o.w - 6; o.vx *= -1; } // rebote lateral simple
       }
       // limpiar fuera de pantalla
-      state.obstacles = state.obstacles.filter(o => o.y < ch + 40);
+      state.obstacles = state.obstacles.filter(o => o.y < ch + 2*o.r);
 
-      // colisiones AABB
+      // colisión círculo-rect
       for (const o of state.obstacles) {
-        if (rectsOverlap(player, o)) { gameOver(); break; }
+        if (rectCircleOverlap(player, o)) { gameOver(); break; }
       }
 
       updateHUD();
     }
 
-    function rectsOverlap(a, b) {
-      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    function rectCircleOverlap(rect, circle) {
+      const cx = circle.x + circle.r;
+      const cy = circle.y + circle.r;
+      const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+      const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      return dx*dx + dy*dy < circle.r * circle.r;
     }
 
     function draw() {
@@ -252,14 +259,20 @@
 
       // obstáculos
       for (const o of state.obstacles) {
-        roundRect(ctx, o.x, o.y, o.w, o.h, 4);
-        ctx.fillStyle = o.color; ctx.fill();
-        // brillo inferior
-        const g = ctx.createLinearGradient(0, o.y, 0, o.y + o.h);
-        g.addColorStop(0, 'rgba(255,255,255,0.25)');
-        g.addColorStop(1, 'rgba(255,255,255,0.0)');
-        ctx.fillStyle = g;
-        roundRect(ctx, o.x, o.y, o.w, o.h/2, 4); ctx.fill();
+        const cx = o.x + o.r, cy = o.y + o.r;
+        ctx.beginPath();
+        ctx.arc(cx, cy, o.r, 0, Math.PI*2);
+        ctx.fillStyle = o.color;
+        ctx.fill();
+        // detalles radiales
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+        for (let i = 0; i < 4; i++) {
+          const ang = (Math.PI/2)*i;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang)*o.r*0.4, cy + Math.sin(ang)*o.r*0.4);
+          ctx.lineTo(cx + Math.cos(ang)*o.r*0.85, cy + Math.sin(ang)*o.r*0.85);
+          ctx.stroke();
+        }
       }
 
       // suelo
