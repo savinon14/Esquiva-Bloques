@@ -214,8 +214,8 @@
       for (const o of state.obstacles) {
         o.y += o.vy * dt;
         o.x += o.vx * dt;
-        if (o.x < 6 || o.x + 2*o.r > cw - 6) o.vx *= -1; // rebote lateral simple
-        else if (o.x + o.w > cw - 6) { o.x = cw - o.w - 6; o.vx *= -1; } // rebote lateral simple
+        if (o.x < 6) { o.x = 6; o.vx *= -1; }
+        else if (o.x + 2*o.r > cw - 6) { o.x = cw - 2*o.r - 6; o.vx *= -1; }
       }
       // limpiar fuera de pantalla
       state.obstacles = state.obstacles.filter(o => o.y < ch + 2*o.r);
